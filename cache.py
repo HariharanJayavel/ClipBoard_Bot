@@ -13,9 +13,7 @@ class CacheManager:
 
     def _load_cache(self) -> None:
         """Load cache from disk."""
-        logging.info("Loading cache...")
         self.cache = load_json(config.CACHE_FILE)
-        logging.info(f"Loaded {len(self.cache)} entries from cache.")
 
     def get(self, question: str) -> Optional[str]:
         """
@@ -26,10 +24,8 @@ class CacheManager:
             
         q_norm = normalize_text(question)
         if q_norm in self.cache:
-            logging.info("Cache hit!")
             return self.cache[q_norm]["answer"]
             
-        logging.info("Cache miss.")
         return None
 
     def set(self, question: str, answer: str) -> None:
@@ -46,4 +42,3 @@ class CacheManager:
         }
         
         save_json(self.cache, config.CACHE_FILE)
-        logging.info("Saved answer to cache.")

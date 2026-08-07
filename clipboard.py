@@ -1,6 +1,8 @@
 import time
 import logging
 import pyperclip
+import threading
+import traceback
 from typing import Callable
 import config
 
@@ -13,6 +15,7 @@ class ClipboardMonitor:
     def __init__(self, callback: Callable[[str], None]) -> None:
         self.callback = callback
         self.last_content = ""
+        self.paused = False
 
     def start(self) -> None:
         """
@@ -21,6 +24,10 @@ class ClipboardMonitor:
         logging.info("Starting clipboard monitor...")
         
         while True:
+            if self.paused:
+                time.sleep(config.POLLING_INTERVAL)
+                continue
+
             try:
                 current_content = pyperclip.paste()
                 
@@ -32,7 +39,6 @@ class ClipboardMonitor:
                         len(current_content) > 3 and 
                         current_content != self.last_content):
                         
-                        logging.info(f"Detected new clipboard content (length: {len(current_content)})")
                         print(f"\n[Detected new clipboard text]: {current_content[:50]}...")
                         
                         # Trigger callback
@@ -41,9 +47,14 @@ class ClipboardMonitor:
                         # Set to prevent re-triggering on our own copied answers
                         self.last_content = pyperclip.paste().strip()
                         
+            except pyperclip.PyperclipWindowsException as e:
+                # Silently ignore standard Windows clipboard locking errors
+                pass
             except Exception as e:
-                logging.error(f"Error reading clipboard: {e}")
-                time.sleep(1.0) # Backoff on error
+                if "Access is denied" not in str(e):
+                    logging.error(f"Error reading clipboard: {e}")
+                    logging.error(f"Exception Type: {type(e).__name__} | Message: {e}\nStack Trace:\n{traceback.format_exc()}")
+                time.sleep(0.5) # Short Backoff on error
                 
             time.sleep(config.POLLING_INTERVAL)
 

@@ -1,5 +1,7 @@
 import logging
-from openai import OpenAI
+import time
+import traceback
+from openai import OpenAI, RateLimitError
 from tenacity import retry, wait_exponential, stop_after_attempt, retry_if_exception_type
 import config
 from utils import extract_answer_tags
@@ -34,6 +36,8 @@ Your primary objective is to produce the MOST ACCURATE final answer.
 
 Take as much internal reasoning as necessary before answering.
 
+Internally verify your own answer before returning.
+
 Never reveal your reasoning.
 
 Never explain your thought process.
@@ -67,7 +71,7 @@ D. Jupiter
 Output
 
 <answer>
-B. Mars
+C. Mars
 </answer>
 
 --------------------------------------------------
@@ -180,13 +184,15 @@ Do NOT include any text outside
 
 Never guess.
 
-Think longer.
+Never hallucinate.
 
-Choose the most likely correct answer."""
+Return only answers with high confidence.
+
+If uncertain, choose the most probable correct answer after internal verification."""
 
 @retry(
-    wait=wait_exponential(multiplier=1, min=2, max=10),
-    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=2, min=4, max=60),
+    stop=stop_after_attempt(5),
     retry=retry_if_exception_type(Exception),
     reraise=False
 )
@@ -200,7 +206,7 @@ def fetch_answer_from_api(question: str) -> Optional[str]:
         return None
 
     try:
-        logging.info("Calling OpenRouter API...")
+        t0 = time.time()
         chat_completion = client.chat.completions.create(
             messages=[
                 {
@@ -219,13 +225,25 @@ def fetch_answer_from_api(question: str) -> Optional[str]:
             timeout=60.0
         )
         
+        elapsed = time.time() - t0
+        
         full_response = chat_completion.choices[0].message.content
         if not full_response:
             logging.error("API Error: Received empty response.")
             return None
             
-        return extract_answer_tags(full_response)
+        answer = extract_answer_tags(full_response)
         
+        if "<answer>" not in full_response.lower() and "</answer>" not in full_response.lower():
+            logging.warning("API Response did not contain <answer> tags!")
+            
+        return answer
+        
+    except RateLimitError as e:
+        logging.warning(f"Rate limit exceeded: {e}. Retrying...")
+        logging.error(f"Exception Type: {type(e).__name__} | Message: {e}\nStack Trace:\n{traceback.format_exc()}")
+        raise e
     except Exception as e:
         logging.error(f"API Error during request: {e}")
+        logging.error(f"Exception Type: {type(e).__name__} | Message: {e}\nStack Trace:\n{traceback.format_exc()}")
         raise e  # Let tenacity handle the retry
