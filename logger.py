@@ -47,11 +47,40 @@ def log_transaction(metrics: dict) -> None:
     
     log_lines.append("\nINPUT\n=========================================================")
     log_lines.append(f"Question Source: {metrics.get('Question Source', 'N/A')}")
-    log_lines.append(f"Question Length: {metrics.get('Question Length', 'N/A')}")
+    log_lines.append(f"Raw Question Length      : {metrics.get('Raw Length', 'N/A')}")
+    log_lines.append(f"Normalized Question Length: {metrics.get('Normalized Length', 'N/A')}")
     log_lines.append(f"Question Preview: {metrics.get('Question Preview', 'N/A')}")
     log_lines.append(f"Normalized Question: {metrics.get('Normalized Question', 'N/A')}")
     log_lines.append(f"Detected Category: {metrics.get('Detected Category', 'N/A')}")
+    log_lines.append(f"Classification Confidence: {metrics.get('Classification Confidence', 'N/A')}")
     log_lines.append(f"Question Type: {metrics.get('Question Type', 'N/A')}")
+
+    log_lines.append("\nQuestion Parsing\n---------------------------------------------------------")
+    log_lines.append(f"Raw Length          : {metrics.get('Raw Length', 'N/A')}")
+    log_lines.append(f"Question Number     : {metrics.get('Question Number', 'N/A')}")
+    log_lines.append(f"Answer Marker       : {metrics.get('Answer Marker', 'N/A')}")
+    log_lines.append(f"Question Cleaned    : {metrics.get('Question Cleaned', 'N/A')}")
+    log_lines.append(f"Options Detected    : {metrics.get('Options Detected', '0')}")
+    log_lines.append(f"Answer Valid        : {metrics.get('Answer Valid', 'N/A')}")
+    log_lines.append(f"Storage Validation  : {metrics.get('Storage Validation', 'N/A')}")
+
+    log_lines.append("\nKNOWLEDGE LOOKUP\n=========================================================")
+    log_lines.append(f"Cache Match       : {metrics.get('Cache Match', 'N/A')}")
+    if metrics.get('Cache Match') == 'YES':
+        log_lines.append(f"Cache Source      : {metrics.get('Cache Source', 'cache.json')}")
+        
+    log_lines.append(f"TXT Search        : {metrics.get('TXT Search', 'N/A')}")
+    if metrics.get('Matched File') and metrics.get('Matched File') != 'N/A':
+        log_lines.append(f"Matched File      : {metrics.get('Matched File', 'N/A')}")
+        
+    log_lines.append(f"API Called        : {metrics.get('API Called', 'N/A')}")
+    if metrics.get('API Called') == 'YES':
+        log_lines.append(f"Primary Provider  : {metrics.get('Provider', 'N/A')}")
+        if metrics.get('Fallback Provider') and metrics.get('Fallback Provider') != 'N/A':
+            log_lines.append(f"Fallback Provider : {metrics.get('Fallback Provider', 'N/A')}")
+            log_lines.append(f"Groq Status       : {metrics.get('Fallback Status', 'N/A')}")
+            
+    log_lines.append(f"\nAnswer Source     : {metrics.get('Answer Source', 'N/A')}")
 
     log_lines.append("\nKNOWLEDGE BASE SEARCH\n=========================================================")
     log_lines.append(f"Files Loaded: {metrics.get('Files Loaded', 'N/A')}")

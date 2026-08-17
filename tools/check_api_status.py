@@ -1,10 +1,17 @@
 import os
 import sys
 import time
+from pathlib import Path
 from typing import Dict, Tuple, Any
 
 # Ensure we use UTF-8 in the console, especially on Windows
-sys.stdout.reconfigure(encoding='utf-8')
+try:
+    sys.stdout.reconfigure(encoding='utf-8')
+except Exception:
+    pass
+
+# Add parent directory to sys.path so we can import config and api
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 try:
     import config

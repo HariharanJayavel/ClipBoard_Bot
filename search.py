@@ -1,11 +1,12 @@
 import logging
 import time
 import traceback
+import threading
 from typing import Optional, Tuple, Dict, List, Any
 from pathlib import Path
 from rapidfuzz import fuzz, process
 import config
-from utils import normalize_text, load_file, append_to_file, normalize_question_for_storage
+from utils import normalize_text, load_file, append_to_file, clean_raw_question, validate_storage_record
 
 class GlobalKnowledgeIndex:
     """
@@ -15,6 +16,7 @@ class GlobalKnowledgeIndex:
     def __init__(self) -> None:
         self.global_index: Dict[str, Dict[str, str]] = {}
         self.fuzzy_list: List[str] = []
+        self.write_lock = threading.Lock()
         self._initialize_global_index()
 
     def _initialize_global_index(self) -> None:
@@ -31,8 +33,11 @@ class GlobalKnowledgeIndex:
                 return
     
             total_questions = 0
-            for filepath in config.DATA_DIR.glob("*.txt"):
-                if filepath.name == "cache.json":
+            # Only load the three required files
+            target_files = ["mcq.txt", "programs.txt", "2marks.txt"]
+            for target in target_files:
+                filepath = config.DATA_DIR / target
+                if not filepath.exists():
                     continue
                     
                 self.files_loaded += 1
@@ -56,7 +61,7 @@ class GlobalKnowledgeIndex:
                         a_text = lines[1].strip() if len(lines) > 1 else ""
                         
                         if q_text and a_text:
-                            clean_q = normalize_question_for_storage(q_text)
+                            clean_q, _ = clean_raw_question(q_text)
                             q_norm = normalize_text(clean_q)
                             if q_norm:
                                 # Add to global index
@@ -73,47 +78,72 @@ class GlobalKnowledgeIndex:
         except Exception as e:
             logging.error(f"Exception Type: {type(e).__name__} | Message: {e}\nStack Trace:\n{traceback.format_exc()}")
 
-    def classify_question(self, question: str) -> str:
+    def classify_question(self, question: str, answer: str = "") -> tuple[str, str]:
         """
-        Determine the file to save new questions based on keywords.
-        Returns the appropriate filename.
+        Determine the file to save new questions based on expected answer type.
+        Returns: (category_file, confidence_score)
         """
         try:
             q_lower = question.lower()
             
-            if "java" in q_lower:
-                if any(word in q_lower for word in ["code", "program", "write", "implement", "class", "method"]):
-                    res = "java_programs.txt"
-                else:
-                    res = "java_mcq.txt"
-            elif "python" in q_lower:
-                if any(word in q_lower for word in ["code", "program", "write", "implement", "def ", "script"]):
-                    res = "python_programs.txt"
-                else:
-                    res = "python_mcq.txt"
-            elif "sql" in q_lower or "query" in q_lower or ("database" in q_lower and "code" in q_lower):
-                res = "sql_mcq.txt"
-            elif "dbms" in q_lower or "database" in q_lower or "normal form" in q_lower:
-                res = "dbms.txt"
-            elif "os" in q_lower or "operating system" in q_lower or "thread" in q_lower or "process" in q_lower:
-                res = "os.txt"
-            elif "network" in q_lower or "osi " in q_lower or "tcp" in q_lower or "udp" in q_lower:
-                res = "cn.txt"
-            elif "quantitative" in q_lower or "math" in q_lower or "calculate" in q_lower or "distance" in q_lower or "speed" in q_lower:
-                res = "quantitative.txt"
-            elif "reasoning" in q_lower or "logic" in q_lower or "syllogism" in q_lower or "puzzle" in q_lower:
-                res = "reasoning.txt"
-            elif "aptitude" in q_lower:
-                res = "aptitude.txt"
-            elif any(word in q_lower for word in ["dsa", "algorithm", "data structure", "tree", "graph", "sort", "search", "linked list", "array"]):
-                res = "dsa.txt"
-            else:
-                res = "misc.txt"
+            # PRIORITY 1: PROGRAM
+            program_keywords = [
+                "write a program", "write an sql", "write a query", "write a python", 
+                "write a java", "implement", "complete the following", "find and fix the error",
+                "write a c ", "write a cpp", "write code"
+            ]
+            code_indicators = [
+                "public static void main", "def ", "select * from", "select ", "#include",
+                "class ", "cout <<", "system.out.println"
+            ]
             
-            return res
+            if any(k in q_lower for k in program_keywords) or any(c in q_lower for c in code_indicators):
+                return "programs.txt", "96.0%"
+                
+            if answer:
+                # Secondary evidence: if the generated answer contains multiple lines of code
+                if ("{" in answer and "}" in answer and ";" in answer) or ("def " in answer and ":" in answer) or ("import " in answer):
+                    return "programs.txt", "90.0%"
+
+            # PRIORITY 2: MCQ
+            import re
+            # Check for explicit options in the question text.
+            option_pattern = re.compile(
+                r'(?:^[a-eA-E][.)]\s|^[1-4][.)]\s|^\([a-eA-E1-4]\)\s)',
+                re.MULTILINE
+            )
+            options_found = option_pattern.findall(question)
+            if len(options_found) >= 2:
+                return "mcq.txt", "98.0%"
+                
+            # Check if it asks for a single short answer
+            mcq_keywords = [
+                "what keyword", "what is the output", "what is the greatest", 
+                "who is known as", "which planet", "how many", "what is the value"
+            ]
+            if any(k in q_lower for k in mcq_keywords):
+                return "mcq.txt", "92.0%"
+                
+            if answer:
+                # Is the answer very short? (e.g. less than 50 chars, no newline)
+                if len(answer.strip()) < 50 and '\n' not in answer.strip():
+                    return "mcq.txt", "85.0%"
+
+            # PRIORITY 3: 2 MARKS
+            theory_keywords = ["what is", "define", "explain", "state two", "difference between", "describe", "what are"]
+            if any(k in q_lower for k in theory_keywords):
+                return "2marks.txt", "95.0%"
+                
+            if answer:
+                if len(answer.strip()) >= 50:
+                    return "2marks.txt", "85.0%"
+
+            # Fallback
+            return "2marks.txt", "50.0%"
+            
         except Exception as e:
             logging.error(f"Exception Type: {type(e).__name__} | Message: {e}\nStack Trace:\n{traceback.format_exc()}")
-            return "misc.txt"
+            return "2marks.txt", "0.0%"
 
     def search(self, question: str) -> Optional[Tuple[str, float, str, str, str]]:
         """
@@ -125,7 +155,7 @@ class GlobalKnowledgeIndex:
             if not self.global_index:
                 return None
     
-            clean_q = normalize_question_for_storage(question)
+            clean_q, _ = clean_raw_question(question)
             q_norm = normalize_text(clean_q)
     
             # 1. Exact Match (Normalized)
@@ -182,70 +212,73 @@ class GlobalKnowledgeIndex:
         """
         t0 = time.time()
         try:
-            clean_q = normalize_question_for_storage(question)
-            q_norm = normalize_text(clean_q)
-            if not q_norm:
-                return False, ""
+            with self.write_lock:
+                clean_q, _ = clean_raw_question(question)
                 
-            # Duplicate Detection against the Global Index
-            if q_norm in self.global_index:
-                dup = self.global_index[q_norm]["source"]
-                return False, dup
+                # Validate before proceeding
+                valid, reason = validate_storage_record(clean_q, answer, self)
+                if not valid:
+                    logging.warning(f"Storage Validation Failed: {reason}")
+                    return False, reason
+                    
+                q_norm = normalize_text(clean_q)
+                if not q_norm:
+                    return False, "Empty normalized question"
+                    
+                if not category_file:
+                    category_file, _ = self.classify_question(question, answer)
+                    
+                # Always resolve the absolute path from the ONLY valid data directory
+                data_dir = Path(r"C:\Users\admin\Downloads\Bot\data").resolve()
+                target_path = (data_dir / category_file).resolve()
                 
-            if not category_file:
-                category_file = self.classify_question(question)
+                size_before = target_path.stat().st_size if target_path.exists() else 0
                 
-            # Always resolve the absolute path from the ONLY valid data directory
-            data_dir = Path(r"C:\Users\admin\Downloads\Bot\data").resolve()
-            target_path = (data_dir / category_file).resolve()
-            
-            size_before = target_path.stat().st_size if target_path.exists() else 0
-            
-            # Append to the file (Store only the cleaned question)
-            formatted_entry = f"##\n{clean_q}\n{answer}\n\n"
-            t_append = time.time()
-            success = append_to_file(target_path, formatted_entry)
-            append_time = time.time() - t_append
-            
-            if not success:
-                logging.error("Failed to write to file.")
-                return False, category_file
+                # Append to the file (Store only the cleaned question)
+                formatted_entry = f"##\n{clean_q}\n{answer}\n\n"
+                t_append = time.time()
+                success = append_to_file(target_path, formatted_entry)
+                append_time = time.time() - t_append
                 
-            # Validation 1: the file exists
-            if not target_path.exists():
-                logging.error("Validation Failed: File does not exist after write.")
-                return False, category_file
+                if not success:
+                    logging.error("Failed to write to file.")
+                    return False, category_file
+                    
+                # Validation 1: the file exists
+                if not target_path.exists():
+                    logging.error("Validation Failed: File does not exist after write.")
+                    return False, category_file
+                    
+                # Validation 2: the file size increased
+                size_after = target_path.stat().st_size
+                if size_after <= size_before:
+                    logging.error("Validation Failed: File size did not increase.")
+                    return False, category_file
+                    
+                # Validation 3: the appended Question exists inside the file
+                try:
+                    with open(target_path, "r", encoding="utf-8") as f:
+                        content = f.read()
+                        if clean_q.replace('\r\n', '\n') not in content.replace('\r\n', '\n'):
+                            logging.error("Validation Failed: Appended question not found in file.")
+                            return False, category_file
+                except Exception as e:
+                    logging.error(f"Validation Failed: Could not read file for verification: {e}")
+                    return False, category_file
+                    
+                category_name = category_file.replace(".txt", "").replace("_mcq", "").replace("_programs", "").capitalize()
                 
-            # Validation 2: the file size increased
-            size_after = target_path.stat().st_size
-            if size_after <= size_before:
-                logging.error("Validation Failed: File size did not increase.")
-                return False, category_file
+                # Immediately update Global Index
+                t_idx = time.time()
+                self.global_index[q_norm] = {
+                    "answer": answer,
+                    "source": category_file
+                }
+                self.fuzzy_list.append(q_norm)
+                idx_time = time.time() - t_idx
                 
-            # Validation 3: the appended Question exists inside the file
-            try:
-                with open(target_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                    if clean_q.replace('\r\n', '\n') not in content.replace('\r\n', '\n'):
-                        logging.error("Validation Failed: Appended question not found in file.")
-                        return False, category_file
-            except Exception as e:
-                logging.error(f"Validation Failed: Could not read file for verification: {e}")
-                return False, category_file
-                
-            category_name = category_file.replace(".txt", "").replace("_mcq", "").replace("_programs", "").capitalize()
-            
-            # Immediately update Global Index
-            t_idx = time.time()
-            self.global_index[q_norm] = {
-                "answer": answer,
-                "source": category_file
-            }
-            self.fuzzy_list.append(q_norm)
-            idx_time = time.time() - t_idx
-            
-            elapsed = time.time() - t0
-            return True, category_file
+                elapsed = time.time() - t0
+                return True, category_file
         except Exception as e:
             logging.error(f"Exception Type: {type(e).__name__} | Message: {e}\nStack Trace:\n{traceback.format_exc()}")
             return False, ""
